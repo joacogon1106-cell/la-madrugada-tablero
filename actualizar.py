@@ -218,59 +218,103 @@ def procesar_planillas(buf_cultivos, buf_agricultura):
 
     # === CONSTRUIR LISTA DE LOTES ===
     # Universo = SOLO lotes de planilla Agricultura (no unión)
+    # Un lote puede tener múltiples cultivos (p. ej. Cebada cobertura + Maíz Tardío cosecha).
+    # Cada cultivo tiene su propia superficie y sus propios ambientes.
+    # La SUPERFICIE REAL DEL LOTE = max(suma por cultivo), para no duplicar hectáreas.
     lotes_lista = []
     for (est, lote_code) in sorted(lotes_agricolas):
         ambientes = ambientes_por_lote.get((est, lote_code), [])
         ordenes_lote = [o for o in ordenes if o['establecimiento'] == est and o['lote'] == lote_code]
 
-        principal = None
-        sub_ambientes = []
-        sin_ambiente = []
+        # Agrupar ambientes por (cultivo, destino) → cada grupo es un "cultivo del lote"
+        grupos_cultivo = {}
         for amb in ambientes:
-            if amb['ambiente'] is None or amb['ambiente'] == '':
-                sin_ambiente.append(amb)
-            else:
-                sub_ambientes.append(amb)
+            cultivo = amb.get('cultivo') or ''
+            destino = amb.get('destino') or ''
+            key = (cultivo, destino)
+            if key not in grupos_cultivo:
+                grupos_cultivo[key] = []
+            grupos_cultivo[key].append(amb)
 
-        if sub_ambientes:
-            principal = max(sub_ambientes, key=lambda a: a['superficie'] or 0)
-        elif sin_ambiente:
-            principal = sin_ambiente[0]
+        cultivos_del_lote = []
+        for (cultivo, destino), ambs_grp in grupos_cultivo.items():
+            # Dentro del grupo, separar sub-ambientes vs fila sin ambiente
+            sub_ambs = [a for a in ambs_grp if a.get('ambiente')]
+            sin_amb = [a for a in ambs_grp if not a.get('ambiente')]
+
+            if sub_ambs:
+                representante = max(sub_ambs, key=lambda a: a['superficie'] or 0)
+                sup_cultivo = sum(a['superficie'] or 0 for a in sub_ambs)
+                ambientes_cultivo = sub_ambs
+            elif sin_amb:
+                representante = sin_amb[0]
+                sup_cultivo = representante['superficie'] or 0
+                ambientes_cultivo = []
+            else:
+                continue
+
+            cultivos_del_lote.append({
+                "cultivo": cultivo,
+                "destino": destino,
+                "superficie": sup_cultivo,
+                "antecesor": representante.get('antecesor', ''),
+                "campaña_planificada": representante.get('campaña', ''),
+                "fecha_siembra_planificada": representante.get('fecha_siembra'),
+                "semillero": representante.get('semillero', ''),
+                "genetica": representante.get('genetica', ''),
+                "fertilizante_p": representante.get('fertilizante_p', ''),
+                "dosis_fert_p": representante.get('dosis_fert_p'),
+                "fertilizante_n": representante.get('fertilizante_n', ''),
+                "dosis_fert_n": representante.get('dosis_fert_n'),
+                "densidad_recomendada": representante.get('densidad_recomendada'),
+                "rinde_esperado": representante.get('rinde_esperado'),
+                "tiene_ambientes": len(sub_ambs) > 0,
+                "n_ambientes": len(sub_ambs),
+                "ambientes": sub_ambs,
+            })
+
+        # Ordenar por superficie descendente — el primero es el principal
+        cultivos_del_lote.sort(key=lambda c: c['superficie'] or 0, reverse=True)
+
+        if cultivos_del_lote:
+            # Superficie REAL del lote = max de superficies por cultivo (no la suma)
+            sup_real_lote = max(c['superficie'] or 0 for c in cultivos_del_lote)
+            principal = cultivos_del_lote[0]
         else:
-            # Lote está en Agricultura pero sin datos de planificación cargados
+            # Lote agrícola sin planificación cargada
+            sup_real_lote = 0
             principal = {
-                "ambiente": None, "campaña": "",
-                "superficie": 0, "cultivo": "—",
-                "destino": "", "antecesor": "",
-                "fecha_siembra": None, "semillero": "", "genetica": "",
-                "densidad_recomendada": None, "rinde_esperado": None,
+                "cultivo": "—", "destino": "", "superficie": 0, "antecesor": "",
+                "campaña_planificada": "", "fecha_siembra_planificada": None,
+                "semillero": "", "genetica": "",
                 "fertilizante_p": "", "dosis_fert_p": None,
                 "fertilizante_n": "", "dosis_fert_n": None,
+                "tiene_ambientes": False, "n_ambientes": 0, "ambientes": [],
             }
-
-        if sub_ambientes:
-            sup_total = sum(a['superficie'] or 0 for a in sub_ambientes)
-        else:
-            sup_total = principal['superficie']
+            cultivos_del_lote = [principal]
 
         lotes_lista.append({
             "establecimiento": est,
             "lote": lote_code,
-            "superficie": sup_total,
+            "superficie": sup_real_lote,
+            # Datos del cultivo principal (compatibilidad con la UI existente)
             "cultivo_actual": principal['cultivo'],
             "destino_actual": principal.get('destino', ''),
             "antecesor": principal['antecesor'],
-            "campaña_planificada": principal['campaña'],
-            "fecha_siembra_planificada": principal['fecha_siembra'],
+            "campaña_planificada": principal['campaña_planificada'],
+            "fecha_siembra_planificada": principal['fecha_siembra_planificada'],
             "semillero": principal['semillero'],
             "genetica": principal['genetica'],
             "fertilizante_p": principal['fertilizante_p'],
             "dosis_fert_p": principal['dosis_fert_p'],
             "fertilizante_n": principal['fertilizante_n'],
             "dosis_fert_n": principal['dosis_fert_n'],
-            "tiene_ambientes": len(sub_ambientes) > 0,
-            "n_ambientes": len(sub_ambientes),
-            "ambientes": sub_ambientes,
+            "tiene_ambientes": principal.get('tiene_ambientes', False),
+            "n_ambientes": principal.get('n_ambientes', 0),
+            "ambientes": principal.get('ambientes', []),
+            # NUEVO: lista completa de cultivos del lote
+            "cultivos": cultivos_del_lote,
+            "tiene_multi_cultivo": len(cultivos_del_lote) > 1,
             "ordenes_trabajo": ordenes_lote,
         })
 
