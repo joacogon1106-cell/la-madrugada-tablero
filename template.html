@@ -2391,28 +2391,46 @@ function generarInforme() {
 
   const html = construirInformeHTML(regs, d1, d2);
 
-  // === Blob URL approach (mucho más confiable que document.write en mobile) ===
-  // Y un fallback de descarga por si el navegador bloquea pop-ups.
+  // === Abrir vía <a target="_blank"> en lugar de window.open ===
+  // Motivo: window.open está roto o bloqueado por extensiones (uBlock/AdGuard)
+  // y por algunos navegadores. Un click programático en un <a> link pasa como
+  // "navegación iniciada por el usuario" y evita los bloqueadores de popups.
   const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
   const url = URL.createObjectURL(blob);
+  const fechaStr = d1.replace(/-/g, '') + (d1 !== d2 ? '_' + d2.replace(/-/g, '') : '');
 
-  const win = window.open(url, '_blank');
-
-  if (!win || win.closed || typeof win.closed === 'undefined') {
-    // Pop-up bloqueado: descargar el archivo como fallback
-    const fechaStr = d1.replace(/-/g, '') + (d1 !== d2 ? '_' + d2.replace(/-/g, '') : '');
+  let abrioOk = false;
+  try {
     const a = document.createElement('a');
     a.href = url;
-    a.download = `informe_monitoreo_${fechaStr}.html`;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.style.display = 'none';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-    alert('El navegador bloqueó la ventana nueva. Te descargamos el informe como archivo HTML — abrilo con doble click y desde ahí podés imprimir o guardar como PDF.');
-  } else {
-    // Liberar memoria cuando el usuario cierre
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    abrioOk = true;
+  } catch (e) {
+    console.error('Error abriendo informe:', e);
   }
+
+  // Fallback: si no se pudo abrir en pestaña nueva, intentar descargar como archivo
+  if (!abrioOk) {
+    try {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `informe_monitoreo_${fechaStr}.html`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      alert('El navegador bloqueó la ventana nueva. Te descargamos el informe como archivo HTML — abrilo con doble click y desde ahí podés imprimir o guardar como PDF.');
+    } catch (e2) {
+      alert('No se pudo abrir ni descargar el informe. Desactivá tu bloqueador de anuncios y volvé a intentar.');
+    }
+  }
+
+  // Liberar memoria después de un tiempo razonable
+  setTimeout(() => { try { URL.revokeObjectURL(url); } catch(e){} }, 120000);
 
   closeInformeConfig();
 }
