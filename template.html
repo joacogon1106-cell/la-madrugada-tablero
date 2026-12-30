@@ -2390,10 +2390,30 @@ function generarInforme() {
   }
 
   const html = construirInformeHTML(regs, d1, d2);
-  const win = window.open('', '_blank');
-  if (!win) { alert('El navegador bloqueó la ventana. Habilitá los pop-ups para este sitio.'); return; }
-  win.document.write(html);
-  win.document.close();
+
+  // === Blob URL approach (mucho más confiable que document.write en mobile) ===
+  // Y un fallback de descarga por si el navegador bloquea pop-ups.
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+
+  const win = window.open(url, '_blank');
+
+  if (!win || win.closed || typeof win.closed === 'undefined') {
+    // Pop-up bloqueado: descargar el archivo como fallback
+    const fechaStr = d1.replace(/-/g, '') + (d1 !== d2 ? '_' + d2.replace(/-/g, '') : '');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `informe_monitoreo_${fechaStr}.html`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    alert('El navegador bloqueó la ventana nueva. Te descargamos el informe como archivo HTML — abrilo con doble click y desde ahí podés imprimir o guardar como PDF.');
+  } else {
+    // Liberar memoria cuando el usuario cierre
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
   closeInformeConfig();
 }
 
@@ -2527,16 +2547,66 @@ function construirInformeHTML(regs, d1, d2) {
   .inf-fotos img { width:150px; height:150px; object-fit:cover; border-radius:6px; border:1px solid var(--hairline-2); }
 
   .inf-footer { margin-top:32px; padding-top:14px; border-top:1px solid var(--hairline); font-size:11px; color:var(--ink-mute); text-align:center; }
-  @media print { .inf-fotos img { width:130px; height:130px; } }
+  @media print {
+    .inf-actions { display: none !important; }
+    .inf-fotos img { width:130px; height:130px; }
+  }
 </style>
 </head><body>
   <div class="inf-actions">
     <button class="inf-btn" onclick="window.close()">Cerrar</button>
-    <button class="inf-btn inf-btn-primary" onclick="window.print()">Imprimir / Guardar PDF</button>
+    <button class="inf-btn inf-btn-primary" id="inf-print-btn">🖨 Imprimir / Guardar PDF</button>
   </div>
   ${headerHTML}
   ${bodyHTML}
   <div class="inf-footer">Generado el ${fechaGen} · Joaquín Gonzalez</div>
+  <script>
+    // Workaround para window.print() en Chrome/Safari móvil y en ventanas Blob.
+    // Problema conocido: window.print() a veces no responde si se llama antes
+    // de que la página esté completamente renderizada o si hay imágenes cargando.
+    (function() {
+      var btn = document.getElementById('inf-print-btn');
+      if (!btn) return;
+      btn.addEventListener('click', function() {
+        btn.disabled = true;
+        var original = btn.textContent;
+        btn.textContent = 'Preparando...';
+
+        // Esperar a que carguen las imágenes antes de imprimir
+        var imgs = document.querySelectorAll('img');
+        var pending = 0;
+        imgs.forEach(function(img) {
+          if (!img.complete) {
+            pending++;
+            img.addEventListener('load', done);
+            img.addEventListener('error', done);
+          }
+        });
+
+        function done() {
+          pending--;
+          if (pending <= 0) doPrint();
+        }
+
+        function doPrint() {
+          btn.textContent = original;
+          btn.disabled = false;
+          // Pequeño delay extra: Chrome mobile necesita el frame listo
+          setTimeout(function() {
+            try {
+              window.print();
+            } catch(e) {
+              alert('Tu navegador no permitió imprimir desde acá. Usá el menú del navegador (⋮) → Imprimir / Compartir → Guardar como PDF.');
+            }
+          }, 150);
+        }
+
+        if (pending === 0) doPrint();
+        // Fallback si alguna imagen no responde: imprimir igual después de 3 seg
+        setTimeout(function() { if (pending > 0) { pending = 0; doPrint(); } }, 3000);
+      });
+    })();
+  <\/script>
 </body></html>`;
 }
 
